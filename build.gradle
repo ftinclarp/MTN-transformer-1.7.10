@@ -9,7 +9,7 @@
 //   lib/asm-all-5.0.3.jar                  ASM 5.0.3 (compileOnly AND bundled into the jar:
 //                                          MTN-LAYER-PACK-001 — the FML transform runtime reads ASM
 //                                          from this jar, so no loose asm jar on the phantom URL set)
-//   ../MTN-layer-1.7.10/payload/launchwrapper-1.12-phantom.jar
+//   ../MTN-layer-1.7.10/vendored/launchwrapper-1.12-phantom.jar
 //                                          relocated launchwrapper (compileOnly; the runtime copy
 //                                          lives INSIDE the layer jar; lib/ duplicate was removed)
 //
@@ -39,8 +39,8 @@ def layerRepo = new File(mtnRoot, 'MTN-layer-1.7.10')
 def mcpRoot   = new File(mtnRoot, 'MTN-1.7.10-mcp')
 
 def asmJar    = file('lib/asm-all-5.0.3.jar')
-def lwJar     = new File(layerRepo, 'payload/launchwrapper-1.12-phantom.jar')   // canonical copy (layer)
-def forgeJar  = new File(layerRepo, 'payload/forge-phantom-1.7.10.jar')
+def lwJar     = new File(layerRepo, 'vendored/launchwrapper-1.12-phantom.jar')  // canonical copy (layer)
+def forgeJar  = new File(layerRepo, 'vendored/forge-phantom-1.7.10.jar')
 def mcpLibs   = fileTree(new File(mcpRoot, 'mcp/jars/libraries')) { include '**/*.jar' }
 
 dependencies {
