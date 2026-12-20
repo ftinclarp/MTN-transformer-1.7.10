@@ -1,0 +1,83 @@
+// MTN-MIGRATE-001: MTN-transformer-1.7.10 — versioned 1.7.10 bytecode transforms + the phantom
+// class loader that applies them at defineClass time.
+//
+// Contents (all in this repo):
+//   src/main/java/example/phantom/launch/  PhantomLaunchLoader, Relocator, Transformers
+//   src/main/java/mtn/core/                minimal version-agnostic core copy (ClassDumpSink,
+//                                          RuntimeConfig, Transform, TransformRegistry, UrlAssembler)
+//   src/shim/                              FORGE-005 ObjectHolderRef shim -> __phantom_override/
+//   lib/asm-all-5.0.3.jar                  ASM 5.0.3 (compileOnly; supplied at runtime too)
+//
+// CLASSFILE POLICY: compiled to Java 8 bytecode (source/target 8 -> major 52) so the loader is
+// loadable by the phantom bootstrap classloader AND readable by FML 1.7.10's ASM 5.0.3
+// ModDiscoverer, which scans every jar on the phantom URL set (major > 52 throws
+// "Unsupported class file major version" and aborts FML mod discovery). The host JVM is JDK 21.
+//
+// CLASSLOADER BOUNDARY: the mtn.core copy here is intentional — the single Mod-Transmuder-Next jar
+// is the FABRIC host mod and must NOT be on the phantom URL set (FML discovery chokes on
+// net.fabricmc.*). Host and phantom loader run in isolated loaders.
+//
+// Build:  ./gradlew jar
+plugins { id 'java-library' }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+repositories { mavenCentral() }
+
+// Sibling repos: layer payload + the read-only mcp stand supply the compile classpath.
+def mtnRoot   = rootDir.parentFile
+def layerRepo = new File(mtnRoot, 'MTN-layer-1.7.10')
+def mcpRoot   = new File(mtnRoot, 'MTN-1.7.10-mcp')
+
+def lwJar     = file('lib/launchwrapper-1.12-phantom.jar')
+def asmJar    = file('lib/asm-all-5.0.3.jar')
+def forgeJar  = new File(layerRepo, 'payload/forge-phantom-1.7.10.jar')
+def phClasses = new File(layerRepo, 'payload/classes')
+def mcpLibs   = fileTree(new File(mcpRoot, 'mcp/jars/libraries')) { include '**/*.jar' }
+
+dependencies {
+    compileOnly files(asmJar)
+    // LaunchWrapper is only needed for the legacy `-Dphantom.forgeJar` path; keep it optional.
+    if (lwJar.isFile()) compileOnly files(lwJar)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+sourceSets {
+    main {
+        java { srcDirs = ['src/main/java'] }
+    }
+}
+
+// FORGE-005: ObjectHolderRef shim compiled against the layer forge jar + payload classes + mcp
+// libs, packaged under __phantom_override/ (served VERBATIM by the loader, no transforms).
+def compileObjh = tasks.register('compileObjh', JavaCompile) {
+    source = fileTree('src/shim') { include '**/*.java' }
+    classpath = files(forgeJar, phClasses) + mcpLibs
+    destinationDirectory = file(layout.buildDirectory.dir('objh-classes'))
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('compileObjh') {
+    onlyIf { forgeJar.isFile() && phClasses.isDirectory() }
+}
+
+jar {
+    dependsOn compileObjh
+    from(sourceSets.main.output)
+    from(layout.buildDirectory.dir('objh-classes')) { into '__phantom_override' }
+    manifest {
+        attributes(
+            'Implementation-Title': 'MTN-transformer-1.7.10',
+            'Implementation-Version': '1.7.10',
+            'Implementation-Vendor': 'MTN'
+        )
+    }
+    archiveBaseName = 'mtn-transformer-1.7.10'
+}
