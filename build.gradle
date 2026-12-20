@@ -6,7 +6,12 @@
 //   src/main/java/mtn/core/                minimal version-agnostic core copy (ClassDumpSink,
 //                                          RuntimeConfig, Transform, TransformRegistry, UrlAssembler)
 //   src/shim/                              FORGE-005 ObjectHolderRef shim -> __phantom_override/
-//   lib/asm-all-5.0.3.jar                  ASM 5.0.3 (compileOnly; supplied at runtime too)
+//   lib/asm-all-5.0.3.jar                  ASM 5.0.3 (compileOnly AND bundled into the jar:
+//                                          MTN-LAYER-PACK-001 — the FML transform runtime reads ASM
+//                                          from this jar, so no loose asm jar on the phantom URL set)
+//   ../MTN-layer-1.7.10/payload/launchwrapper-1.12-phantom.jar
+//                                          relocated launchwrapper (compileOnly; the runtime copy
+//                                          lives INSIDE the layer jar; lib/ duplicate was removed)
 //
 // CLASSFILE POLICY: compiled to Java 8 bytecode (source/target 8 -> major 52) so the loader is
 // loadable by the phantom bootstrap classloader AND readable by FML 1.7.10's ASM 5.0.3
@@ -33,15 +38,16 @@ def mtnRoot   = rootDir.parentFile
 def layerRepo = new File(mtnRoot, 'MTN-layer-1.7.10')
 def mcpRoot   = new File(mtnRoot, 'MTN-1.7.10-mcp')
 
-def lwJar     = file('lib/launchwrapper-1.12-phantom.jar')
 def asmJar    = file('lib/asm-all-5.0.3.jar')
+def lwJar     = new File(layerRepo, 'payload/launchwrapper-1.12-phantom.jar')   // canonical copy (layer)
 def forgeJar  = new File(layerRepo, 'payload/forge-phantom-1.7.10.jar')
-def phClasses = new File(layerRepo, 'payload/classes')
 def mcpLibs   = fileTree(new File(mcpRoot, 'mcp/jars/libraries')) { include '**/*.jar' }
 
 dependencies {
     compileOnly files(asmJar)
-    // LaunchWrapper is only needed for the legacy `-Dphantom.forgeJar` path; keep it optional.
+    // PhantomLaunchLoader extends the RELOCATED LaunchClassLoader; the runtime copy is inside the
+    // layer jar. Compile against the layer's canonical payload copy (kept optional so a bare
+    // transformer build without the sibling layer repo still compiles).
     if (lwJar.isFile()) compileOnly files(lwJar)
 }
 
@@ -55,22 +61,30 @@ sourceSets {
     }
 }
 
-// FORGE-005: ObjectHolderRef shim compiled against the layer forge jar + payload classes + mcp
-// libs, packaged under __phantom_override/ (served VERBATIM by the loader, no transforms).
+// FORGE-005: ObjectHolderRef shim compiled against the layer forge jar + mcp libs, packaged under
+// __phantom_override/ (served VERBATIM by the loader, no transforms).
 def compileObjh = tasks.register('compileObjh', JavaCompile) {
     source = fileTree('src/shim') { include '**/*.java' }
-    classpath = files(forgeJar, phClasses) + mcpLibs
+    // payload/classes was fully redundant with forge-phantom (MTN-LAYER-PACK-001); the forge jar
+    // alone carries the relocated vanilla + forge/FML classes the shim links against.
+    classpath = files(forgeJar) + mcpLibs
     destinationDirectory = file(layout.buildDirectory.dir('objh-classes'))
     options.encoding = 'UTF-8'
 }
 
 tasks.named('compileObjh') {
-    onlyIf { forgeJar.isFile() && phClasses.isDirectory() }
+    onlyIf { forgeJar.isFile() }
 }
 
 jar {
     dependsOn compileObjh
     from(sourceSets.main.output)
+    // Bundle ASM 5.0.3 (major <=52) inside the transformer jar: the FML transform runtime
+    // (ModDiscoverer/ASMModParser) resolves org.objectweb.asm.* from this jar on the phantom URL set.
+    // No loose asm jar is needed at runtime any more (MTN-LAYER-PACK-001).
+    from(zipTree(asmJar)) {
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/MANIFEST.MF'
+    }
     from(layout.buildDirectory.dir('objh-classes')) { into '__phantom_override' }
     manifest {
         attributes(
