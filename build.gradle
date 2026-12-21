@@ -13,6 +13,12 @@
 //                                          relocated launchwrapper (compileOnly; the runtime copy
 //                                          lives INSIDE the layer jar; lib/ duplicate was removed)
 //
+// MTN-FABRIC-001: the bundled ASM 5.0.3 is RELOCATED to mtn/internal/asm5/org/objectweb/asm/**
+// (build/asm5-relocated.jar, produced by the standalone mtn.tool.RelocateAsm constant-pool
+// renamer in tools-src/), so the transformer jar ships NO org/objectweb/asm.* classes onto the
+// Fabric game classpath (Fabric supplies its own ASM 9 for 1.21.1). The transformer's own sources
+// import mtn.internal.asm5.org.objectweb.asm.* and compile against the relocated jar.
+//
 // CLASSFILE POLICY: compiled to Java 8 bytecode (source/target 8 -> major 52) so the loader is
 // loadable by the phantom bootstrap classloader AND readable by FML 1.7.10's ASM 5.0.3
 // ModDiscoverer, which scans every jar on the phantom URL set (major > 52 throws
@@ -39,17 +45,36 @@ def layerRepo = new File(mtnRoot, 'MTN-layer-1.7.10')
 def mcpRoot   = new File(mtnRoot, 'MTN-1.7.10-mcp')
 
 def asmJar    = file('lib/asm-all-5.0.3.jar')
+def relocatedAsm = layout.buildDirectory.file('asm5-relocated.jar')
 def lwJar     = new File(layerRepo, 'vendored/launchwrapper-1.12-phantom.jar')  // canonical copy (layer)
 def forgeJar  = new File(layerRepo, 'vendored/forge-phantom-1.7.10.jar')
 def mcpLibs   = fileTree(new File(mcpRoot, 'mcp/jars/libraries')) { include '**/*.jar' }
 
 dependencies {
-    compileOnly files(asmJar)
+    compileOnly files(relocatedAsm)
     // PhantomLaunchLoader extends the RELOCATED LaunchClassLoader; the runtime copy is inside the
     // layer jar. Compile against the layer's canonical payload copy (kept optional so a bare
     // transformer build without the sibling layer repo still compiles).
     if (lwJar.isFile()) compileOnly files(lwJar)
 }
+
+// Standalone ASM 5 relocation tool (pure bytecode; no ASM dependency, so it runs before the
+// relocated jar exists). Mirrors the run-time Asm5Rename boundary rule exactly.
+sourceSets {
+    relocTool {
+        java { srcDir 'tools-src/java' }
+    }
+}
+
+def relocateAsm = tasks.register('relocateAsm', JavaExec) {
+    group = 'build'
+    description = 'Relocate bundled ASM 5.0.3 to mtn/internal/asm5/** in build/asm5-relocated.jar.'
+    classpath = sourceSets.relocTool.runtimeClasspath
+    mainClass = 'mtn.tool.RelocateAsm'
+    args = [asmJar.absolutePath, relocatedAsm.get().asFile.absolutePath]
+}
+
+tasks.named('compileJava') { dependsOn relocateAsm }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
@@ -78,11 +103,12 @@ tasks.named('compileObjh') {
 
 jar {
     dependsOn compileObjh
+    dependsOn relocateAsm
     from(sourceSets.main.output)
-    // Bundle ASM 5.0.3 (major <=52) inside the transformer jar: the FML transform runtime
-    // (ModDiscoverer/ASMModParser) resolves org.objectweb.asm.* from this jar on the phantom URL set.
-    // No loose asm jar is needed at runtime any more (MTN-LAYER-PACK-001).
-    from(zipTree(asmJar)) {
+    // Bundle the RELOCATED ASM 5.0.3 (mtn/internal/asm5/**) inside the transformer jar. The phantom
+    // runtime resolves asm from this relocated namespace (FML references are rewritten at
+    // defineClass time by Asm5Rename). No org/objectweb/asm class ships anywhere.
+    from(zipTree(relocatedAsm)) {
         exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/MANIFEST.MF'
     }
     from(layout.buildDirectory.dir('objh-classes')) { into '__phantom_override' }

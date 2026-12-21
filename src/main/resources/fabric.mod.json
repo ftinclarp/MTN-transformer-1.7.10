@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "mtn-transformer",
+  "version": "1.7.10-0.1.0",
+  "name": "MTN Transformer 1.7.10",
+  "environment": "*",
+  "entrypoints": {
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "java": ">=21"
+  }
+}

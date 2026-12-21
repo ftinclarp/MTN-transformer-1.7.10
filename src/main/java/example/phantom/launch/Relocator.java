@@ -1,9 +1,9 @@
 package example.phantom.launch;
 
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.commons.Remapper;
-import org.objectweb.asm.commons.RemappingClassAdapter;
+import mtn.internal.asm5.org.objectweb.asm.ClassReader;
+import mtn.internal.asm5.org.objectweb.asm.ClassWriter;
+import mtn.internal.asm5.org.objectweb.asm.commons.Remapper;
+import mtn.internal.asm5.org.objectweb.asm.commons.RemappingClassAdapter;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;

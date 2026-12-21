@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.net.URLConnection;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
@@ -34,8 +35,14 @@ import mtn.core.ClassDumpSink;
  *    (T-6.A, hidden window), and org/lwjgl.* / org.apache.logging.* are loaded from THIS loader's
  *    URLs (NOT the launchwrapper parent-delegated classLoaderExceptions) so that transform runs
  *    and LWJGL2/log4j resolve inside the phantom world;
- *  - mods-jar classes (phantom-mods URLs only) get namespace relocation + SRG->MCP remap
- *    (Relocator). Pre-remapped phantom/forge/launchwrapper classes are never re-remapped.
+     *  - mods-jar classes (phantom-mods URLs only) get namespace relocation + SRG->MCP remap
+     *    (Relocator). Pre-remapped phantom/forge/launchwrapper classes are never re-remapped.
+     *  - MTN-FABRIC-001: classes that still reference org/objectweb/asm (the 1.7.10 FML/forge
+     *    payload, since ASM 5 was relocated to mtn/internal/asm5/...) get an idempotent
+     *    constant-pool rewrite at defineClass time (Asm5Rename) - the transformer jar ships NO
+     *    org/objectweb/asm classes, so this keeps FML's asm-using classes resolvable.
+     *  - resource fallback: 1.7.10 top-level resources (assets/**, *.properties/*.cfg/*.xml keys)
+     *    moved to mtn_payload/1.7.10/{assets,root}/ by the layer assembler are still served here.
  *
  * findClass is overridden wholesale (deliberately NOT the launchwrapper pipeline): full control
  * over routing+transforms, and FML's registered transformers (registerTransformer) still queue in
@@ -136,6 +143,10 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
         if (hideMap && "org/lwjgl/opengl/LinuxDisplay".equals(internal)) {
             bytes = Transformers.hideMapRaised(bytes);
         }
+        // MTN-FABRIC-001: keep org.objectweb.asm references (FML/forge payload) resolvable against
+        // the relocated mtn/internal/asm5/... ASM 5 inside the transformer jar. Idempotent: the
+        // transformer's own (relocated) classes and already-relocated names are untouched.
+        bytes = Asm5Rename.remap(bytes);
         if (modsJars.length > 0 && fromModsJar(res)) {
             byte[][] out = new byte[1][];
             Relocator.Summary s = relocator.relocate(internal, bytes, out);
@@ -154,6 +165,37 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
             if (rstr.startsWith("jar:" + mu + "!/")) return true;
         }
         return false;
+    }
+
+    /** MTN-FABRIC-001: map 1.7.10 top-level resources moved to mtn_payload/1.7.10/{assets,root}/
+     *  by the layer assembler back to their original resource names (vanilla DefaultResourcePack +
+     *  FML lookups read assets/ and the top-level *.properties/*.cfg keys by classpath). */
+    @Override
+    public URL getResource(String name) {
+        URL u = super.getResource(name);
+        if (u != null) return u;
+        String flat = (name != null && name.startsWith("/")) ? name.substring(1) : name;
+        if (flat == null || flat.isEmpty()) return null;
+        String alt = null;
+        if (flat.startsWith("assets/")) {
+            alt = "mtn_payload/1.7.10/" + flat;
+        } else if (flat.indexOf('/') < 0) {
+            alt = "mtn_payload/1.7.10/root/" + flat;
+        }
+        return (alt == null) ? null : super.findResource(alt);
+    }
+
+    @Override
+    public InputStream getResourceAsStream(String name) {
+        URL u = getResource(name);
+        if (u == null) return null;
+        try {
+            URLConnection c = u.openConnection();
+            c.setUseCaches(false);
+            return c.getInputStream();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private static byte[] readFully(InputStream in) throws IOException {

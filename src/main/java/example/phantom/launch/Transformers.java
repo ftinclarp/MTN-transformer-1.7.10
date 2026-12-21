@@ -1,10 +1,10 @@
 package example.phantom.launch;
 
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassVisitor;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Opcodes;
+import mtn.internal.asm5.org.objectweb.asm.ClassReader;
+import mtn.internal.asm5.org.objectweb.asm.ClassVisitor;
+import mtn.internal.asm5.org.objectweb.asm.ClassWriter;
+import mtn.internal.asm5.org.objectweb.asm.MethodVisitor;
+import mtn.internal.asm5.org.objectweb.asm.Opcodes;
 
 /**
  * FORGE-003: the two MTN-PHANTOM-INTERCEPT-001 transforms, ported into the phantom class loader
