@@ -58,6 +58,9 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
     private final ClassDumpSink classDump;              // TESTS-REAL-001 PART A: dump exact
                                                         // transformed bytes at defineClass
                                                         // (mtn.core sink; coverage namespaces)
+    private final boolean eventTransform;               // FORGE-007 gate (BREAK-proof switch):
+                                                        // -Dphantom.eventTransform=false reproduces
+                                                        // the stock broken Event behavior
 
     public PhantomLaunchLoader(URL[] urls, boolean nopExit, boolean hideMap, URL[] modsJars, String mcpCsvDir) {
         super(urls);
@@ -66,6 +69,7 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
         this.modsJars = (modsJars == null) ? new URL[0] : modsJars;
         this.relocator = new Relocator(mcpCsvDir);
         this.classDump = new ClassDumpSink(System.getProperty("phantom.classDump", ""));
+        this.eventTransform = !"false".equalsIgnoreCase(System.getProperty("phantom.eventTransform", "true"));
     }
 
     /** Mapping source used by the SRG->MCP remap (for the bridge log). */
@@ -147,6 +151,12 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
         // the relocated mtn/internal/asm5/... ASM 5 inside the transformer jar. Idempotent: the
         // transformer's own (relocated) classes and already-relocated names are untouched.
         bytes = Asm5Rename.remap(bytes);
+        // FML-ISOLATE-001: FML discovery must only ever see the runtime mod jars, never the Fabric
+        // libs / mcp libraries on the phantom URL set. Rewrite ModClassLoader.getParentSources to
+        // filter its result through DiscoveryFilter (called by ModDiscoverer.findClasspathMods).
+        if ("mtn/forge_layer/cpw/mods/fml/common/ModClassLoader".equals(internal)) {
+            bytes = Transformers.parentSourcesFilter(bytes);
+        }
         if (modsJars.length > 0 && fromModsJar(res)) {
             byte[][] out = new byte[1][];
             Relocator.Summary s = relocator.relocate(internal, bytes, out);
@@ -154,6 +164,16 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
             String un = s.unmappedSrg.isEmpty() ? "" : " unmapped=" + s.unmappedSrg;
             System.out.println("[phantom-relocate] " + internal
                     + " fields=" + s.fieldRemaps + " methods=" + s.methodRemaps + un);
+        }
+        // FORGE-007: port FML 1.7.10's EventSubscriptionTransformer — must run AFTER the mods-jar
+        // relocation+remap so annotation descriptors/superNames are the RELOCATED names. Stock
+        // skips the base Event, the (relocated) vanilla classes and no-package classes.
+        if (eventTransform
+                && !"mtn/forge_layer/cpw/mods/fml/common/eventhandler/Event".equals(internal)
+                && !internal.startsWith("mtn/minecraft_layer/")
+                && !internal.startsWith("mtn/internal/asm5/")
+                && internal.indexOf('/') != -1) {
+            bytes = Transformers.eventSubscription(internal, bytes, this);
         }
         return bytes;
     }
