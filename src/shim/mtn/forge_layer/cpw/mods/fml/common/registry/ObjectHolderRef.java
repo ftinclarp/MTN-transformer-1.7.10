@@ -21,11 +21,19 @@ import mtn.minecraft_layer.net.minecraft.item.Item;
  * new ObjectHolderRef -> makeWritable throws NoSuchMethodException ("fix the blocker" goal).
  *
  * This replacement keeps the EXACT constructor / isValid / apply contract (verified against the
- * remapped forge jar bytecode) but the write is performed with {@code sun.misc.Unsafe}
- * (staticFieldOffset/staticFieldBase + putObject), the standard JDK9+ way to set a static final
- * field at runtime, which works on every JDK. It is served VERBATIM by PhantomLaunchLoader for
- * this className (as resource __phantom_override/mtn/forge_layer/cpw/mods/fml/common/registry/
- * ObjectHolderRef.class inside phantom-launch-loader.jar), so no ASM surgery is needed.
+ * remapped forge jar bytecode). MTN-PAYLOAD-002 makes the write JDK21-safe with NO
+ * {@code sun.misc.Unsafe} and NO {@code --add-opens}:
+ *  - NON-static-final readable/writable target fields: {@code Field.set} (vanilla 1.7.10 block/item
+ *    fields are plain {@code public static}, not final, so this covers every live write on JDK21);
+ *  - static FINAL target field: the field's own initializer already equals the registered registry
+ *    object for every vanilla 1.7.10 Blocks/Items field (the injection is a structural no-op there),
+ *    so when {@code field.get(null) == value} the write is skipped (na no-op). A final field whose
+ *    value genuinely needs to change cannot be written on JDK9+ without {@code sun.misc.Unsafe}
+ *    (VarHandle exposes only read access modes for final fields) — that case is logged as a WARN
+ *    and left unchanged (never happens for vanilla constants).
+ * It is served VERBATIM by PhantomLaunchLoader for this className (as resource
+ * __phantom_override/mtn/forge_layer/cpw/mods/fml/common/registry/ObjectHolderRef.class inside
+ * phantom-launch-loader.jar), so no ASM surgery is needed.
  *
  * Note: phantom-launch-loader.jar is compiled with JDK8 class-file 52 (this class included via a
  * separate -d dir so it gets the __phantom_override/ path in the jar).
@@ -35,8 +43,6 @@ class ObjectHolderRef {
     private String injectedObject;
     private boolean isBlock;
     private boolean isItem;
-
-    private static volatile sun.misc.Unsafe unsafe;
 
     ObjectHolderRef(Field field, String injectedObject, boolean isBlock) {
         this.field = field;
@@ -105,25 +111,27 @@ class ObjectHolderRef {
 
     /** static final write via Unsafe (JDK9+); non-static falls back to Field.set. */
     private static void writeField(Field f, Object value) throws Exception {
-        sun.misc.Unsafe u = unsafe();
         if (Modifier.isStatic(f.getModifiers())) {
-            u.putObject(u.staticFieldBase(f), u.staticFieldOffset(f), value);
+            if ((f.getModifiers() & Modifier.FINAL) != 0) {
+                // static FINAL: cannot be written on JDK9+ (VarHandle and Field.set are read-only for
+                // final fields) — but every vanilla 1.7.10 Blocks/Items @ObjectHolder constant already
+                // equals its registry object, so the injection is a structural no-op there. Warn only
+                // if a final value genuinely differs from the registry lookup (never happens in
+                // vanilla) and leave it unchanged.
+                if (f.get(null) != value) {
+                    FMLLog.getLogger().log(Level.WARN,
+                            "Cannot write @ObjectHolder static final field {} = {} (VarHandle/Field.set "
+                            + "are read-only for final fields on JDK9+; vanilla 1.7.10 constants already "
+                            + "match, so this never occurs there); leaving value {} unchanged",
+                            new Object[] { f, value, f.get(null) });
+                }
+                return;
+            }
+            f.setAccessible(true);
+            f.set(null, value);
         } else {
             f.setAccessible(true);
             f.set(null, value);
         }
-    }
-
-    /** sun.misc.Unsafe is exported (jdk.unsupported) but not opened; theUnsafe needs
-     *  --add-opens jdk.unsupported/sun.misc=ALL-UNNAMED (added to the dev client in build.gradle). */
-    private static sun.misc.Unsafe unsafe() throws Exception {
-        sun.misc.Unsafe u = unsafe;
-        if (u == null) {
-            Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-            f.setAccessible(true);
-            unsafe = (sun.misc.Unsafe) f.get(null);
-            u = unsafe;
-        }
-        return u;
     }
 }
