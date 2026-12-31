@@ -68,6 +68,11 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
         this.hideMap = hideMap;
         this.modsJars = (modsJars == null) ? new URL[0] : modsJars;
         this.relocator = new Relocator(mcpCsvDir);
+        // TURN-51: SRG->MCP members are resolved by validating the candidate name+descriptor against the
+        // ACTUAL layer declarations (ASM over this loader's class bytes, no class-loading -> safe inside
+        // the transform pass). A static source-priority is wrong (mcp908 says World field_72995_K=isClient
+        // while stable_12 + the layer say isRemote).
+        this.relocator.setLayerLookup(new Relocator.ClasspathLayer(this));
         this.classDump = new ClassDumpSink(System.getProperty("phantom.classDump", ""));
         this.eventTransform = !"false".equalsIgnoreCase(System.getProperty("phantom.eventTransform", "true"));
     }
