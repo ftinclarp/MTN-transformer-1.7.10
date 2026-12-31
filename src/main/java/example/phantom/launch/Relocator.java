@@ -144,41 +144,72 @@ public final class Relocator {
     }
 
     // ---- MCP conf csv loading (searge,name,side,desc) ----
+    // TURN-50: the SRG->MCP table is the configured MCP conf dir (if any, wins) MERGED with the bundled
+    // canonical union bundled as /srgmcp/{fields,methods}.csv inside this transformer jar (mcp908 +
+    // ForgeGradle mcp_stable_12 — the exact table a reobf'd 1.7.10 mod was built against). Configured-dir
+    // entries win; the bundled resources fill every gap, so a REAL CurseForge SRG jar is fully remapped
+    // (zero unresolved references) even with no external MCP conf present. Fully generic, no per-mod rules.
     private void loadMappings(String confDir) {
-        File fields = new File(confDir, "fields.csv");
-        File methods = new File(confDir, "methods.csv");
-        int f = loadCsv(fields, fieldMap);
-        int m = loadCsv(methods, methodMap);
-        sourceDesc = confDir + " (fields.csv=" + f + ", methods.csv=" + m + ")";
+        StringBuilder sb = new StringBuilder();
+        if (confDir != null && confDir.length() > 0 && new File(confDir, "fields.csv").isFile()) {
+            int f = loadCsv(new File(confDir, "fields.csv"), fieldMap);   // configured dir WINS
+            int m = loadCsv(new File(confDir, "methods.csv"), methodMap);
+            sb.append(confDir).append("(fields=").append(f).append(",methods=").append(m).append(')');
+        }
+        try (BufferedReader bf = resourceReader("/srgmcp/fields.csv");
+             BufferedReader bm = resourceReader("/srgmcp/methods.csv")) {
+            if (bf != null) loadCsvStream(bf, fieldMap);
+            if (bm != null) loadCsvStream(bm, methodMap);
+            if (bf != null || bm != null) sb.append(sb.length() > 0 ? "+" : "").append("bundled-srgmcp");
+        } catch (IOException ignore) { }
+        sourceDesc = sb.length() == 0 ? "none" : "merged[" + sb.toString() + "]";
+    }
+
+    private static BufferedReader resourceReader(String path) {
+        java.io.InputStream is = Relocator.class.getResourceAsStream(path);
+        if (is == null) return null;
+        return new BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Bundled canonical table = FALLBACK ONLY: never overwrite a configured-dir / earlier entry
+     *  (the configured MCP conf is the layer-naming base and must win on conflicts). */
+    private void loadCsvStream(BufferedReader br, Map<String, String> out) throws IOException {
+        parseCsv(br, out, true);
     }
 
     /** Parses "searge,name,side,desc" with possible commas inside quoted desc; side 0 wins. */
     private static int loadCsv(File f, Map<String, String> out) {
-        int n = 0;
         if (!f.isFile()) return 0;
         try (BufferedReader br = new BufferedReader(new FileReader(f))) {
-            String line;
-            boolean first = true;
-            while ((line = br.readLine()) != null) {
-                if (line.isEmpty()) continue;
-                if (first) { first = false; continue; } // header: searge,name,side,desc
-                String searge, name = null, side = null;
-                int c1 = line.indexOf(',');
-                if (c1 < 0) continue;
-                searge = line.substring(0, c1);
-                int c2 = line.indexOf(',', c1 + 1);
-                if (c2 < 0) continue;
-                name = line.substring(c1 + 1, c2);
-                int c3 = line.indexOf(',', c2 + 1);
-                side = c3 < 0 ? "" : line.substring(c2 + 1, c3);
-                if (searge.isEmpty() || name.isEmpty()) continue;
-                // side 0 (client) wins; otherwise keep first
-                if ("0".equals(side)) out.put(searge, name);
-                else out.putIfAbsent(searge, name);
-                n++;
-            }
+            return parseCsv(br, out, false);
         } catch (IOException e) {
             throw new IllegalStateException("pLR: cannot read " + f, e);
+        }
+    }
+
+    /** @param fallbackOnly when true every row is putIfAbsent (bundled resource never wins a conflict). */
+    private static int parseCsv(BufferedReader br, Map<String, String> out, boolean fallbackOnly) throws IOException {
+        int n = 0;
+        String line;
+        boolean first = true;
+        while ((line = br.readLine()) != null) {
+            if (line.isEmpty()) continue;
+            if (first) { first = false; continue; } // header: searge,name,side,desc
+            String searge, name = null, side = null;
+            int c1 = line.indexOf(',');
+            if (c1 < 0) continue;
+            searge = line.substring(0, c1);
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c2 < 0) continue;
+            name = line.substring(c1 + 1, c2);
+            int c3 = line.indexOf(',', c2 + 1);
+            side = c3 < 0 ? "" : line.substring(c2 + 1, c3);
+            if (searge.isEmpty() || name.isEmpty()) continue;
+            // side 0 (client) wins within a source; the bundled fallback never overwrites (precedence
+            // stays with the configured MCP conf, which is the layer's naming base).
+            if ("0".equals(side) && !fallbackOnly) out.put(searge, name);
+            else out.putIfAbsent(searge, name);
+            n++;
         }
         return n;
     }
