@@ -180,6 +180,9 @@ public final class PhantomLaunchLoader extends LaunchClassLoader {
                 && internal.indexOf('/') != -1) {
             bytes = Transformers.eventSubscription(internal, bytes, this);
         }
+        // GLOBAL FIX Phase 3: guarded call-counter instrumentation (dev/probe). Inert unless
+        // -Dphantom.instrument=... is set; prepends entry probes to MOD/layer/lwjgl methods.
+        bytes = PhantomInstrument.inject(internal, bytes);
         return bytes;
     }
 
